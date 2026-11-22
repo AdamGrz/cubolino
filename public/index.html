@@ -1,0 +1,168 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cubolino</title>
+<style>
+:root{--bg:#1d2125;--pn:#2a2f34;--ink:#e8e4d8;--am:#e0a43a;--y:#f0d42a;--b:#3ba3e8}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px Bahnschrift,"Arial Narrow",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#ui{position:fixed;top:10px;left:10px;width:230px;background:var(--pn);border:1px solid #444b52;padding:12px}
+#ui h2{margin:0 0 6px;font-size:18px;letter-spacing:.04em}
+button,select,input{font:inherit;background:#3a4147;color:var(--ink);border:1px solid #59626a;padding:7px 9px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--am)}button:disabled{opacity:.4;cursor:default}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:8px 0}.g button{padding:7px 0}
+.g small{display:grid;place-items:center;color:#b9b4a6;font-size:12px}
+#log{font-size:13px;color:#b9b4a6;margin-top:8px;min-height:60px}
+#bar{height:5px;background:#444b52;margin:6px 0}#bar i{display:block;height:100%;background:var(--am)}
+#pts,#top{font-size:13px;margin:4px 0}#top{min-height:1.3em}
+#lobby{position:fixed;inset:0;display:grid;place-items:center;background:rgba(29,33,37,.94)}
+#lobby>div{width:min(380px,92vw);max-height:96vh;overflow:auto;display:grid;gap:10px;align-content:start}#lobby h1{margin:0;font-size:34px;letter-spacing:.06em}#lobby h3{margin:6px 0 0;font-size:14px;letter-spacing:.08em;color:#b9b4a6;text-transform:uppercase}
+.row{display:flex;align-items:center;gap:8px;background:var(--pn);border:1px solid #444b52;padding:7px 9px;margin-bottom:4px}.row b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row small{color:#b9b4a6}
+.none{color:#b9b4a6;font-size:13px;padding:4px 0}#pl{font-size:14px;margin-bottom:6px}#msg{color:var(--am);min-height:1.2em}
+#res{position:fixed;inset:0;display:grid;place-items:center;background:rgba(20,22,25,.72)}#res div{background:var(--pn);border:1px solid var(--am);padding:26px 34px;text-align:center;display:grid;gap:12px;min-width:270px}#res h2{margin:0;font-size:34px;letter-spacing:.05em}#res p{margin:0}
+.hide{display:none!important}.y{color:var(--y)}.b{color:var(--b)}
+</style></head><body>
+<div id="ui" class="hide"><h2 id="who"></h2><div id="pl"></div><div id="bar"><i></i></div><div id="pts"></div><div id="top"></div>
+<div class="g"><button data-k="a" title="A">↖ A</button><small>roll</small><button data-k="w" title="W">↗ W</button>
+<button data-k="q" title="Q">⟲ Q</button><small>rotate</small><button data-k="e" title="E">⟳ E</button>
+<button data-k="s" title="S">↙ S</button><span></span><button data-k="d" title="D">↘ D</button></div>
+<div id="log"></div>
+<label style="display:block;margin-top:8px">Zoom<input id="zoom" type="range" min="0.5" max="2.5" step="0.05" value="1" style="width:100%"></label>
+<button id="end" style="width:100%;background:var(--am);color:#111;border:0;font-weight:700" disabled>End turn (Enter)</button>
+<button id="view" style="margin-top:8px">View: isometric</button></div>
+<div id="res" class="hide"><div><h2></h2><p></p><button id="again">New game</button><button id="close">View board</button></div></div>
+<div id="lobby"><div><h1>Cubolino</h1>
+<input id="name" placeholder="Your name" maxlength="16" autocomplete="off">
+<h3>Open games</h3><div id="list"><div class="none">Loading…</div></div>
+<h3>Create a game</h3>
+<label>Turn timer <select id="timer"><option>30<option selected>60<option>90<option>120</select> seconds</label>
+<label>I play <select id="side"><option value="first">first (blue)<option value="second">second (yellow)</select></label>
+<label><input type="checkbox" id="priv"> Private (hidden from the list, invite link only)</label>
+<button id="create">Create game</button>
+<h3>Have a code?</h3>
+<div style="display:flex;gap:6px"><input id="code" placeholder="Game code" maxlength="8" style="flex:1;min-width:0"><button id="join">Join</button></div><div id="msg"></div>
+<button id="rules">Rules (PDF)</button></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import*as T from'three';
+const $=s=>document.querySelector(s);
+const N=4,SZ=.9,P=1.1,HOV=SZ/2+.5,TOTAL=16; // cube size, square pitch (square 1.0 + 10% gap), hover height of the cube being placed
+const tx=c=>-(c-1.5)*P,tz=r=>(r-1.5)*P; // board column/row -> scene x/z (mirrored x like Panzerchess, so a..d run left to right)
+let hov=null,sel=null,zoom=1,game=null,tok=null,id=null,es=null,off=0,iso=true,seat=0,busy=false,lastN=-1,synced=false;
+const renderer=new T.WebGLRenderer({antialias:true});document.body.prepend(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x1d2125);
+scene.add(new T.HemisphereLight(0xffffff,0x555555,1.6));const sun=new T.DirectionalLight(0xffffff,2);sun.position.set(-6,14,-4);scene.add(sun);
+const cam=new T.OrthographicCamera(-1,1,1,-1,.1,100);
+function setCam(){const k=iso?1:0,s=seat?-1:1;cam.position.set(-s*k*14,iso?16:24,-s*(iso?14:k*14+(seat?-.01:.01)));cam.up.set(0,1,0);if(!iso)cam.up.set(0,0,s);cam.lookAt(0,0,0)}
+function fit(){const w=innerWidth,h=innerHeight,v=iso?3.6:3.3,a=w/h;renderer.setSize(w,h);renderer.setPixelRatio(devicePixelRatio);
+  cam.left=-v*a;cam.right=v*a;cam.top=v;cam.bottom=-v;cam.zoom=zoom;cam.updateProjectionMatrix()}
+addEventListener('resize',fit);
+// ---- board: 4x4 squares (1.0 wide) separated by 0.1 gaps ----
+const base=new T.Mesh(new T.BoxGeometry(4.75,.1,4.75),new T.MeshStandardMaterial({color:0x15181b}));base.position.y=-.15;scene.add(base);
+const TC=[0x9a9d8e,0xc9c8b6],tiles=[];
+for(let c=0;c<N;c++)for(let r=0;r<N;r++){const m=new T.Mesh(new T.BoxGeometry(1,.1,1),new T.MeshStandardMaterial({color:TC[(c+r)%2]}));
+  m.position.set(tx(c),-.05,tz(r));scene.add(m);tiles.push({m,base:TC[(c+r)%2],cur:TC[(c+r)%2]})}
+// ---- cube: die numbering. local +x=4, -x=3, +y=6 (blue); -y=1, +z=2, -z=5 (yellow). Opposites: 6/1, 4/3, 5/2 ----
+const BLUE=0x1aa0e8,YEL=0xf5e30a,fm=c=>new T.MeshStandardMaterial({color:c,roughness:.5}),CM=[fm(BLUE),fm(BLUE),fm(BLUE),fm(YEL),fm(YEL),fm(YEL)]; // box face order: +x,-x,+y,-y,+z,-z
+const BOX=new T.BoxGeometry(SZ,SZ,SZ),INK=new T.MeshStandardMaterial({color:0x111111,roughness:.6}),DOT=new T.CylinderGeometry(.075,.075,.012,20);
+// black line on each face: n = face normal, t = direction towards the neighbouring face the line points to, through = edge-to-edge line
+const FACES=[{n:[1,0,0],t:[0,1,0]},{n:[-1,0,0],t:[0,1,0]},{n:[0,1,0],t:[1,0],through:1},{n:[0,-1,0],t:[0,0,1],through:1},{n:[0,0,1],t:[0,-1,0]},{n:[0,0,-1],t:[0,-1,0]}];
+FACES[2].t=[1,0,0];
+function makeCube(){const g=new T.Group();g.add(new T.Mesh(BOX,CM));
+  for(const f of FACES){const th=.008,w=.07,L=f.through?SZ:SZ/2,d=[0,1,2].map(k=>f.n[k]?th:f.t[k]?L:w);
+    const s=new T.Mesh(new T.BoxGeometry(...d),INK),off=SZ/2+th/2,mid=f.through?0:SZ/4;
+    s.position.set(...[0,1,2].map(k=>f.n[k]*off+f.t[k]*mid));g.add(s);
+    const o=new T.Mesh(DOT,INK);o.position.set(...f.n.map(v=>v*(SZ/2+.006)));if(f.n[0])o.rotation.z=Math.PI/2;if(f.n[2])o.rotation.x=Math.PI/2;g.add(o)}
+  return g}
+// ---- orientation = 3x3 integer rotation matrix (row-major), same convention as server.js ----
+const mul=(A,B)=>{const R=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)R.push(A[3*i]*B[j]+A[3*i+1]*B[3+j]+A[3*i+2]*B[6+j]);return R};
+const rot=(a,b,c)=>[a*a,a*b-c,a*c+b,b*a+c,b*b,b*c-a,c*a-b,c*b+a,c*c]; // +90° about axis (a,b,c)
+const qOf=m=>new T.Quaternion().setFromRotationMatrix(new T.Matrix4().set(m[0],m[1],m[2],0,m[3],m[4],m[5],0,m[6],m[7],m[8],0,0,0,0,1));
+const topBlue=m=>m[5]===0&&m[4]!==-1;
+let M=[1,0,0,0,1,0,0,0,1],qT=qOf(M);const M0=()=>seat?[1,0,0,0,-1,0,0,0,-1]:[1,0,0,0,1,0,0,0,1]; // start with your own colour up
+const setM=m=>{M=m;qT=qOf(M);topHint()};
+const prev=makeCube();prev.visible=false;scene.add(prev);
+const meshes=[];
+function sync(){const init=!synced;synced=true;
+  game.cubes.forEach((k,i)=>{const q=qOf(k.m);if(meshes[i]){meshes[i].userData.q=q;return}const g=makeCube();g.userData={i,q};g.position.set(tx(k.c),init?SZ/2:HOV,tz(k.r));g.quaternion.copy(q);scene.add(g);meshes[i]=g})}
+// ---- input ----
+const mine=()=>game&&game.status==='place'&&game.turn===seat,myPlay=()=>game&&game.status==='play'&&game.turn===seat;
+const plane=new T.Plane(new T.Vector3(0,1,0),-HOV),ray=new T.Raycaster(),pt=new T.Vector3(),tgt={x:0,z:0},hot={c:0,r:0};
+renderer.domElement.onpointermove=e=>{if(myPlay()&&!busy){const i=cubeAt(e);hov=isMine(i)?i:null}else hov=null;renderer.domElement.style.cursor=hov===null?'':'pointer';
+  ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1),cam);
+  if(!ray.ray.intersectPlane(plane,pt))return;const lim=1.5*P;tgt.x=Math.max(-lim,Math.min(lim,pt.x));tgt.z=Math.max(-lim,Math.min(lim,pt.z));
+  hot.c=Math.round(1.5-tgt.x/P);hot.r=Math.round(tgt.z/P+1.5)}; // nearest square under the cube
+const taken=()=>game.cubes.some(k=>k.c===hot.c&&k.r===hot.r);
+function cubeAt(e){ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1),cam);
+  const h=ray.intersectObjects(meshes,true)[0];if(!h)return null;let o=h.object;while(o&&o.userData.i===undefined)o=o.parent;return o?o.userData.i:null}
+const isMine=i=>i!==null&&game.cubes[i]&&topBlue(game.cubes[i].m)===(seat===0);
+function pickCube(e){const i=cubeAt(e);if(i===null)return;
+  if(isMine(i)){sel=i;$('#log').textContent=''}else $('#log').textContent='You can only play a cube showing your colour'}
+function playKey(k){if(sel===null){$('#log').textContent='Click one of your cubes first';return}
+  const c=game.cubes[sel],f=seat?-1:1,D={w:[0,f],a:[-f,0],s:[0,-f],d:[f,0]}[k];busy=true; // roll direction as a board column/row step, relative to your view
+  post('act',{id,token:tok,...(k==='q'||k==='e'?{op:'rot',c:c.c,r:c.r,dir:k==='q'?1:-1}:{op:'roll',c:c.c,r:c.r,dc:D[0],dr:D[1]})}).then(r=>{if(r.error){busy=false;$('#log').textContent=r.error}})}
+function key(k){if(myPlay()){if(!busy)playKey(k);return}if(!mine()||busy)return;const f=seat?-1:1,D={w:[0,f],a:[f,0],s:[0,-f],d:[-f,0]}[k]; // roll direction in scene x/z, relative to the player's view
+  if(k==='q')setM(mul(rot(0,1,0),M));else if(k==='e')setM(mul(rot(0,-1,0),M));else if(D)setM(mul(rot(D[1],0,-D[0]),M))}
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>key(b.dataset.k));
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();if(k.length===1&&'qweasd'.includes(k))key(k);else if(e.key==='Enter')endTurn()})
+const endTurn=()=>{if(myPlay()&&!busy){busy=true;post('act',{id,token:tok,op:'end'})}};$('#end').onclick=endTurn;;
+renderer.domElement.onpointerdown=async e=>{if(e.button===0&&myPlay()&&!busy){pickCube(e);return}if(e.button!==0||!mine()||busy)return;
+  if(taken()){$('#log').textContent='That square is taken';return}
+  if(topBlue(M)!==(seat===0)){$('#log').textContent='Your colour must face up: roll the cube first';return}
+  busy=true;const r=await post('act',{id,token:tok,op:'place',c:hot.c,r:hot.r,m:M});if(r.error){busy=false;$('#log').textContent=r.error}};
+$('#zoom').oninput=e=>{zoom=+e.target.value;fit()};
+addEventListener('wheel',e=>{if(e.target.tagName==='CANVAS'){zoom=Math.min(2.5,Math.max(.5,zoom*(e.deltaY<0?1.1:.9)));$('#zoom').value=zoom;fit()}},{passive:true});
+$('#view').onclick=()=>{iso=!iso;$('#view').textContent='View: '+(iso?'isometric':'top-down');setCam();fit();
+  const L=iso?{w:'↗',a:'↖',s:'↙',d:'↘'}:{w:'↑',a:'←',s:'↓',d:'→'};for(const k in L)$(`[data-k=${k}]`).textContent=L[k]+' '+k.toUpperCase()};
+// ---- render loop ----
+const HOVER=0xeed9a0,AMBER=0xe0a43a,RED=0xb8433a;
+renderer.setAnimationLoop(()=>{for(const g of meshes)if(g){g.position.y+=(SZ/2+(g.userData.i===hov?.1:0)-g.position.y)*.2;g.quaternion.slerp(g.userData.q,.25)}
+  const show=mine()&&!busy;prev.visible=!!show;
+  if(show){prev.position.x+=(tgt.x-prev.position.x)*.35;prev.position.z+=(tgt.z-prev.position.z)*.35;prev.position.y=HOV;prev.quaternion.slerp(qT,.3)}
+  tiles.forEach((t,i)=>{const c=Math.floor(i/N),r=i%N,want=myPlay()&&sel!==null&&game.cubes[sel]&&game.cubes[sel].c===c&&game.cubes[sel].r===r?AMBER:hov!==null&&game.cubes[hov]&&game.cubes[hov].c===c&&game.cubes[hov].r===r?HOVER:show&&c===hot.c&&r===hot.r?(!taken()&&topBlue(M)===(seat===0)?AMBER:RED):t.base;
+    if(want!==t.cur){t.cur=want;t.m.material.color.setHex(want)}});
+  renderer.render(scene,cam);tick()});
+// ---- network (same pattern as Panzerchess) ----
+const post=async(p,b)=>(await fetch('/api/'+p,{method:'POST',body:JSON.stringify(b)})).json();
+function connect(){if(es)es.close();es=new EventSource(`/api/events?id=${id}&token=${tok}`);
+  es.onmessage=e=>{game=JSON.parse(e.data);off=game.now-Date.now();seat=game.you;busy=false;
+    if(lastN!==game.cubes.length){lastN=game.cubes.length;setM(M0())}
+    setCam();sync();ui()};
+  es.onerror=async()=>{if(es.readyState!==2)return;const r=await post('act',{id,token:tok,op:'ping'}).catch(()=>null);
+    if(r&&r.error==='Game not found'){delete localStorage['cb'+id];location.href=location.pathname;return}setTimeout(connect,2000)}}
+function enter(r){if(r.error){$('#msg').textContent=r.error;return}id=r.id;tok=r.token;localStorage['cb'+id]=tok;location.hash=id;
+  $('#lobby').classList.add('hide');$('#ui').classList.remove('hide');fit();connect()}
+const getName=()=>{const v=$('#name').value.trim();if(!v){$('#msg').textContent='Enter your name first';$('#name').focus();return null}localStorage.cbName=v;return v};
+$('#name').value=localStorage.cbName||'';
+$('#create').onclick=async()=>{const name=getName();if(!name)return;enter(await post('create',{name,timer:+$('#timer').value,side:$('#side').value,priv:$('#priv').checked}))};
+async function joinGame(c){c=String(c||'').trim().toUpperCase();if(!c){$('#msg').textContent='Enter a game code';return}
+  if(localStorage['cb'+c])return enter({id:c,token:localStorage['cb'+c]}); // your own game / reconnect
+  const name=getName();if(!name)return;const r=await post('join',{id:c,name});if(r.error)refreshLobby();enter(r)}
+$('#join').onclick=()=>joinGame($('#code').value);
+function renderLobby(list){const box=$('#list');box.textContent='';
+  if(!list.length){const d=document.createElement('div');d.className='none';d.textContent='No open games right now — create one below.';box.append(d);return}
+  for(const g of list){const row=document.createElement('div'),nm=document.createElement('b'),sd=document.createElement('span'),tm=document.createElement('small'),bt=document.createElement('button'),mine=!!localStorage['cb'+g.id];
+    row.className='row';nm.textContent=g.name+(mine?' (you)':'');sd.className=g.side==='second'?'y':'b';sd.textContent=g.side==='second'?'Yellow':'Blue';tm.textContent=g.timer+'s';
+    bt.textContent=mine?'Rejoin':'Join';bt.onclick=()=>joinGame(g.id);row.append(nm,sd,tm,bt);box.append(row)}}
+async function refreshLobby(){if($('#lobby').classList.contains('hide'))return;try{renderLobby((await (await fetch('/api/lobby',{cache:'no-store'})).json()).games||[])}catch{}}
+refreshLobby();setInterval(refreshLobby,3000);
+$('#rules').onclick=()=>window.open('rules/CUBOLINO.pdf','_blank');
+const h=location.hash.slice(1).toUpperCase();fit();setCam();
+if(h){$('#code').value=h;if(localStorage['cb'+h])enter({id:h,token:localStorage['cb'+h]})}
+// ---- panel ----
+const nm=s=>`<span class="${s?'y':'b'}">${s?'Yellow':'Blue'}</span>`;
+function topHint(){const g=game;if(!g||g.status!=='place'){$('#top').textContent='';return}const ok=topBlue(M)===(seat===0);
+  $('#top').innerHTML=g.turn===seat?`Top face: ${nm(!topBlue(M))}${ok?'':' — your colour must face up'}`:''}
+function ui(){const g=game,m=mine(),mp=myPlay();if(sel!==null&&(!g.cubes[sel]||topBlue(g.cubes[sel].m)!==(seat===0)))sel=null;if(g.status!=='play')sel=null;if(!mp||!isMine(hov))hov=null;
+  $('#who').innerHTML=g.status==='waiting'?`Code <b>${g.id}</b>`:g.status==='over'?(g.winner===null?'Draw':`${nm(g.winner)} wins`):g.status==='play'?`${nm(g.turn)} to move${g.turn===seat?' (you)':''}`:`${nm(g.turn)} to place${m?' (you)':''}`;
+  const pl=$('#pl'),N2=g.names||['',''];pl.textContent='';[0,1].forEach(i=>{const sp=document.createElement('span');sp.className=i?'y':'b';sp.textContent=(N2[i]||'waiting…')+(i===seat?' (you)':'');if(i)pl.append(' vs ');pl.append(sp)});
+  const n=g.cubes.length;
+  $('#pts').innerHTML=g.status==='waiting'?(g.priv?'Private game: share this page address (with #'+g.id+') to invite an opponent.':'Waiting for an opponent. Your game is listed in the lobby, or share this page address (with #'+g.id+').'):
+    g.status==='place'?(m?'Q/E rotate · W/A/S/D roll · click to drop. ':'Waiting for the other player. ')+`Cubes left: <span class="b">${8-Math.ceil(n/2)}</span> blue, <span class="y">${8-Math.floor(n/2)}</span> yellow`:
+    g.status==='play'||g.status==='over'&&g.cubes.length===TOTAL?(mp?'Click one of your cubes, then Q/E rotate · W/A/S/D roll. Actions left: '+(2-g.acts):'Waiting for the other player.')+` · Rounds left: ${g.left}<br>Showing: <span class="b">${g.cubes.filter(k=>topBlue(k.m)).length}</span> blue, <span class="y">${g.cubes.filter(k=>!topBlue(k.m)).length}</span> yellow`:'';
+  document.querySelectorAll('[data-k]').forEach(b=>b.disabled=!(m||mp));$('#end').disabled=!mp;topHint();result(g);
+  $('#log').innerHTML=g.log.slice().reverse().join('<br>')+(g.online[seat^1]||g.status==='waiting'?'':'<br><i>Opponent disconnected</i>')}
+$('#again').onclick=()=>{location.href=location.pathname};$('#close').onclick=()=>$('#res').classList.add('hide');
+let shown=0;function result(g){if(g.status!=='over'||shown)return;shown=1;const d=g.winner===null,w=g.winner===seat;
+  $('#res h2').textContent=d?'Draw':w?'Victory':'Defeat';$('#res h2').className=d?'':g.winner?'y':'b';
+  $('#res p').textContent=d?'Drawn: '+g.why+'.':(g.winner?'Yellow':'Blue')+(g.names&&g.names[g.winner]?' ('+g.names[g.winner]+')':'')+' wins: '+g.why+'.';$('#res').classList.remove('hide')}
+function tick(){if(!game||(game.status!=='place'&&game.status!=='play'))return;const l=Math.max(0,game.deadline-(Date.now()+off));$('#bar i').style.width=l/(game.timer*10)+'%'}
+</script></body></html>
