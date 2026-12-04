@@ -19,6 +19,7 @@ button:hover:not(:disabled){border-color:var(--am)}button:disabled{opacity:.4;cu
 .none{color:#b9b4a6;font-size:13px;padding:4px 0}#pl{font-size:14px;margin-bottom:6px}#msg{color:var(--am);min-height:1.2em}
 #res{position:fixed;inset:0;display:grid;place-items:center;background:rgba(20,22,25,.72)}#res div{background:var(--pn);border:1px solid var(--am);padding:26px 34px;text-align:center;display:grid;gap:12px;min-width:270px}#res h2{margin:0;font-size:34px;letter-spacing:.05em}#res p{margin:0}
 .hide{display:none!important}.y{color:var(--y)}.b{color:var(--b)}
+.by{display:block;font-size:13px;font-weight:400;letter-spacing:.04em;text-transform:none;margin-top:2px}.by a{color:inherit;text-decoration:underline}.by a:hover{opacity:.8}
 </style></head><body>
 <div id="ui" class="hide"><h2 id="who"></h2><div id="pl"></div><div id="bar"><i></i></div><div id="pts"></div><div id="top"></div>
 <div class="g"><button data-k="a" title="A">↖ A</button><small>roll</small><button data-k="w" title="W">↗ W</button>
@@ -29,7 +30,7 @@ button:hover:not(:disabled){border-color:var(--am)}button:disabled{opacity:.4;cu
 <button id="end" style="width:100%;background:var(--am);color:#111;border:0;font-weight:700" disabled>End turn (Enter)</button>
 <button id="view" style="margin-top:8px">View: isometric</button></div>
 <div id="res" class="hide"><div><h2></h2><p></p><button id="again">New game</button><button id="close">View board</button></div></div>
-<div id="lobby"><div><h1>Cubolino</h1>
+<div id="lobby"><div><h1>Cubolino<span class="by">by <a href="https://ag.adam-g-99c.workers.dev/">AdamG</a></span></h1>
 <input id="name" placeholder="Your name" maxlength="16" autocomplete="off">
 <h3>Open games</h3><div id="list"><div class="none">Loading…</div></div>
 <h3>Create a game</h3>
