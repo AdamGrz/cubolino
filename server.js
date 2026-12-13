@@ -1,6 +1,6 @@
 // Cubolino server: zero dependencies. HTTP + Server-Sent Events. Run: node server.js  (PORT env optional)
 // Seat 0 = Blue (places first), seat 1 = Yellow. Phase 1 (placement) is implemented; phase 2 (play) comes next.
-const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),{Worker}=require('worker_threads');
 const N=4,TOTAL=16,SIDE=['Blue','Yellow'],games=new Map();
 const rnd=n=>crypto.randomBytes(n).toString('hex');
 const cleanName=s=>String(s==null?'':s).replace(/[^\p{L}\p{N} _.\-]/gu,'').trim().slice(0,16)||'Player';
@@ -22,7 +22,7 @@ const mul=(A,B)=>{const R=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)R.push(A[3*
 const rot=(a,b,c)=>[a*a,a*b-c,a*c+b,b*a+c,b*b,b*c-a,c*a-b,c*b+a,c*c]; // +90 degrees about axis (a,b,c); same maths as the client
 const upBlue=k=>topIsBlue(k.m),nBlue=g=>g.cubes.filter(upBlue).length;
 function win(g,s,why){g.status='over';g.winner=s;g.why=why;g.log.push((s===null?'Draw':SIDE[s]+' wins')+': '+why);clearTimeout(g.to)}
-function arm(g){clearTimeout(g.to);g.deadline=Date.now()+g.timer*1000;
+function arm(g){clearTimeout(g.to);if(g.bot){g.deadline=null;return}g.deadline=Date.now()+g.timer*1000;
   g.to=setTimeout(()=>{if(g.status!=='place'&&g.status!=='play')return;const s=cur(g);win(g,s^1,SIDE[s]+' ran out of time');send(g)},g.timer*1000)}
 function endTurn(g){g.acts=0;
   if(g.pturn===0){g.left--; // Blue moves last in each round, so the shared countdown drops after Blue's turn
@@ -56,8 +56,27 @@ function act(g,s,p){
   g.t=Date.now();
 }
 function view(g,seat){return{id:g.id,you:seat,names:g.names,priv:g.priv,timer:g.timer,status:g.status,turn:cur(g),acts:g.acts||0,left:g.left,cubes:g.cubes,winner:g.winner,why:g.why,
-  log:g.log.slice(-6),deadline:g.deadline,now:Date.now(),online:[0,1].map(i=>g.clients.some(c=>c.seat===i))}}
-function send(g){for(const c of g.clients)c.res.write('data: '+JSON.stringify(view(g,c.seat))+'\n\n')}
+  log:g.log.slice(-6),deadline:g.deadline,now:Date.now(),online:[0,1].map(i=>(g.bot&&g.bot.seat===i)||g.clients.some(c=>c.seat===i)),bot:g.bot?g.bot.level:null}}
+function send(g){for(const c of g.clients)c.res.write('data: '+JSON.stringify(view(g,c.seat))+'\n\n');botTurn(g)}
+// ---- computer opponent: the thinking runs in bot.js (a worker thread); its actions go through act() like a player's ----
+const LEVELS={easy:'Easy',normal:'Normal',hard:'Hard'},wait=new Map();let worker=null,ask=0;
+function brain(){if(worker)return worker;worker=new Worker(path.join(__dirname,'bot.js'));
+  worker.on('message',({id,out})=>{const f=wait.get(id);wait.delete(id);if(f)f(out)});
+  worker.on('error',e=>console.error('bot worker:',e));
+  worker.on('exit',()=>{worker=null;for(const f of wait.values())f(null);wait.clear()});return worker}
+const think=g=>new Promise(res=>{const id=++ask;wait.set(id,res);
+  brain().postMessage({id,g:{cubes:g.cubes,status:g.status,seat:g.bot.seat,level:g.bot.level,acts:g.acts||0,left:g.left,pturn:g.pturn}})});
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function botTurn(g){const b=g.bot;if(!b||b.busy||(g.status!=='place'&&g.status!=='play')||cur(g)!==b.seat)return;
+  b.busy=true;const t0=Date.now(),phase=g.status,n=g.cubes.length;
+  try{let out=await think(g);
+    if(!out||!out.length)out=phase==='place'?[{op:'place',...[...Array(16).keys()].map(i=>({c:i>>2,r:i&3})).find(q=>!g.cubes.some(k=>k.c===q.c&&k.r===q.r)),m:b.seat?[1,0,0,0,-1,0,0,0,-1]:[1,0,0,0,1,0,0,0,1]}]:[{op:'end'}];
+    await pause(Math.max(0,(phase==='place'?600:900)-(Date.now()-t0))); // let the human see the board before the computer moves
+    for(const a of out){if(!games.has(g.id)||g.status!==phase||cur(g)!==b.seat||g.cubes.length!==n)break;
+      const e=act(g,b.seat,a);if(e){console.error('bot move refused:',e,a);if(g.status==='play'&&cur(g)===b.seat)act(g,b.seat,{op:'end'})}
+      send(g);if(out.indexOf(a)<out.length-1)await pause(1000)}}
+  catch(e){console.error('bot:',e)}
+  b.busy=false;send(g)}
 const MIME={'.html':'text/html','.js':'text/javascript','.css':'text/css','.pdf':'application/pdf','.png':'image/png','.wav':'audio/wav'};
 function handle(req,res){
   const url=new URL(req.url,'http://x'),q=url.searchParams;
@@ -81,7 +100,9 @@ function handle(req,res){
       if(!p||typeof p!=='object'||Array.isArray(p))return json({error:'Bad request'},400);
       if(url.pathname==='/api/create'){
         const timer=Math.min(120,Math.max(30,Math.round((+p.timer||60)/30)*30)),seat=p.side==='second'?1:0,g=newGame(timer,seat,cleanName(p.name),p.priv);
-        g.seats[seat]=rnd(8);games.set(g.id,g);return json({id:g.id,token:g.seats[seat],seat});}
+        g.seats[seat]=rnd(8);games.set(g.id,g);
+        if(LEVELS[p.bot]){const bs=seat^1;g.bot={seat:bs,level:p.bot};g.seats[bs]=rnd(16);g.names[bs]='Computer ('+LEVELS[p.bot]+')';g.priv=true;g.status='place';g.log.push('Game started')}
+        return json({id:g.id,token:g.seats[seat],seat});}
       const g=games.get(String(p.id||'').toUpperCase());if(!g)return json({error:'Game not found'},404);
       if(url.pathname==='/api/join'){
         const seat=g.seats.indexOf(null);if(seat<0)return json({error:'Game is full'},409);

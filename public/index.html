@@ -38,6 +38,10 @@ button:hover:not(:disabled){border-color:var(--am)}button:disabled{opacity:.4;cu
 <label>I play <select id="side"><option value="first">first (blue)<option value="second">second (yellow)</select></label>
 <label><input type="checkbox" id="priv"> Private (hidden from the list, invite link only)</label>
 <button id="create">Create game</button>
+<h3>Play vs computer</h3>
+<label>Level <select id="lvl"><option value="easy">Easy<option value="normal" selected>Normal<option value="hard">Hard</select></label>
+<label>I play <select id="bside"><option value="first">first (blue)<option value="second">second (yellow)</select></label>
+<button id="cpu">Play vs computer</button>
 <h3>Have a code?</h3>
 <div style="display:flex;gap:6px"><input id="code" placeholder="Game code" maxlength="8" style="flex:1;min-width:0"><button id="join">Join</button></div><div id="msg"></div>
 <button id="rules">Rules (PDF)</button>
@@ -135,6 +139,7 @@ function enter(r){if(r.error){$('#msg').textContent=r.error;return}id=r.id;tok=r
   $('#lobby').classList.add('hide');$('#ui').classList.remove('hide');fit();connect()}
 const getName=()=>{const v=$('#name').value.trim();if(!v){$('#msg').textContent='Enter your name first';$('#name').focus();return null}localStorage.cbName=v;return v};
 $('#name').value=localStorage.cbName||'';
+$('#cpu').onclick=async()=>{const name=getName();if(!name)return;enter(await post('create',{name,side:$('#bside').value,bot:$('#lvl').value}))};
 $('#create').onclick=async()=>{const name=getName();if(!name)return;enter(await post('create',{name,timer:+$('#timer').value,side:$('#side').value,priv:$('#priv').checked}))};
 async function joinGame(c){c=String(c||'').trim().toUpperCase();if(!c){$('#msg').textContent='Enter a game code';return}
   if(localStorage['cb'+c])return enter({id:c,token:localStorage['cb'+c]}); // your own game / reconnect
@@ -167,5 +172,5 @@ $('#again').onclick=()=>{location.href=location.pathname};$('#close').onclick=()
 let shown=0;function result(g){if(g.status!=='over'||shown)return;shown=1;const d=g.winner===null,w=g.winner===seat;
   $('#res h2').textContent=d?'Draw':w?'Victory':'Defeat';$('#res h2').className=d?'':g.winner?'y':'b';
   $('#res p').textContent=d?'Drawn: '+g.why+'.':(g.winner?'Yellow':'Blue')+(g.names&&g.names[g.winner]?' ('+g.names[g.winner]+')':'')+' wins: '+g.why+'.';$('#res').classList.remove('hide')}
-function tick(){if(!game||(game.status!=='place'&&game.status!=='play'))return;const l=Math.max(0,game.deadline-(Date.now()+off));$('#bar i').style.width=l/(game.timer*10)+'%'}
+function tick(){$('#bar').style.visibility=game&&game.bot?'hidden':'';if(!game||!game.deadline||(game.status!=='place'&&game.status!=='play'))return;const l=Math.max(0,game.deadline-(Date.now()+off));$('#bar i').style.width=l/(game.timer*10)+'%'}
 </script></body></html>
